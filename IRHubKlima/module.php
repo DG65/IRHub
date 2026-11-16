@@ -44,7 +44,7 @@ class IRHubKlima extends IPSModule
     private const KACHEL_TEXTE = [
         'language code: en', '📤 sending …', '⛔ No connection to the visualization',
         'No codes yet. Load a code table or learn codes in the instance.', 'Room', 'On', 'Off', 'colder', 'warmer',
-        'Target temperature', 'off · target %s °C', 'Mode', 'Fan', 'last sent %s', 'nothing sent yet',
+        'Target temperature', 'off · target %s °C', 'Mode', 'Fan', 'Louvres', 'last sent %s', 'nothing sent yet',
         'The unit reports nothing back via infrared. Sends the last selected state once more, e.g. after someone used the original remote.',
         '↻ Send again', '📤 sending again …',
     ];
@@ -190,12 +190,16 @@ class IRHubKlima extends IPSModule
         foreach ($tab['luefter'] as $l) {
             $luefter[] = ['key' => $l, 'name' => IRHubKlimaTabelle::luefterName($l)];
         }
+        $swing = [];
+        foreach ((array)($tab['swing'] ?? []) as $s) {
+            $swing[] = ['key' => $s, 'name' => IRHubKlimaTabelle::swingName($s)];
+        }
         [, $quelle] = $this->raumQuelle();
         $gespeichert = json_decode((string)$this->ReadAttributeString('Zustand'), true);
         return (string)json_encode([
-            'ein' => $z['ein'], 'modus' => $z['modus'], 'luefter' => $z['luefter'], 'temp' => $z['temp'],
+            'ein' => $z['ein'], 'modus' => $z['modus'], 'luefter' => $z['luefter'], 'temp' => $z['temp'], 'swing' => $z['swing'],
             'min' => (float)$tab['minTemp'], 'max' => (float)$tab['maxTemp'], 'schritt' => (float)$tab['schritt'],
-            'modi' => $modi, 'luefterListe' => $luefter,
+            'modi' => $modi, 'luefterListe' => $luefter, 'swingListe' => $swing,
             'raum' => $this->raumTemperatur(), 'raumQuelle' => $quelle,
             'gesendet' => (int)($gespeichert['zeit'] ?? 0),
             'bereit' => count($modi) > 0,
@@ -392,6 +396,7 @@ class IRHubKlima extends IPSModule
                 $z['modus'] = (string)($neu['modus'] ?? $z['modus']);
                 $z['luefter'] = (string)($neu['luefter'] ?? $z['luefter']);
                 $z['temp'] = (float)($neu['temp'] ?? $z['temp']);
+                $z['swing'] = (string)($neu['swing'] ?? $z['swing']);
             }
             [, $meldung] = $this->zustandSenden($z);
             $this->kachelAktualisieren($meldung);
@@ -418,6 +423,13 @@ class IRHubKlima extends IPSModule
                 break;
             case 'Solltemperatur':
                 $z['temp'] = (float)$Value;
+                break;
+            case 'Swing':
+                $s = ((array)($this->tabelle()['swing'] ?? []))[(int)$Value] ?? null;
+                if ($s === null) {
+                    throw new Exception(IRHubText::t('Unknown louvre setting %s', $Value));
+                }
+                $z['swing'] = $s;
                 break;
             case 'Luefter':
                 $tab = $this->tabelle();
@@ -458,6 +470,22 @@ class IRHubKlima extends IPSModule
         return $r[0];
     }
 
+    /** Für Skripte: Lamellen-Stufe setzen und den Zustand senden (Stufe wie in der Codetabelle, z. B. on, off, swing, stop). */
+    public function SwingSetzen(string $Swing): bool
+    {
+        $z = $this->zustand();
+        if (!in_array($Swing, (array)($this->tabelle()['swing'] ?? []), true)) {
+            $this->LogMessage(IRHubText::t('Unknown louvre setting %s', $Swing), KL_WARNING);
+            return false;
+        }
+        $z['swing'] = $Swing;
+        $r = $this->zustandSenden($z);
+        if (!$r[0] && empty($r[2])) {
+            $this->LogMessage($r[1], KL_WARNING);
+        }
+        return $r[0];
+    }
+
     public function Ausschalten(): bool
     {
         return $this->Setzen(false, '', 0, '');
@@ -473,7 +501,7 @@ class IRHubKlima extends IPSModule
     {
         $tab = $this->tabelle();
         $z['temp'] = max((float)$tab['minTemp'], min((float)$tab['maxTemp'], (float)$z['temp']));
-        $code = IRHubKlimaTabelle::code($tab, (bool)$z['ein'], (string)$z['modus'], (string)$z['luefter'], (float)$z['temp']);
+        $code = IRHubKlimaTabelle::code($tab, (bool)$z['ein'], (string)$z['modus'], (string)$z['luefter'], (float)$z['temp'], (string)($z['swing'] ?? ''));
         if ($code === null) {
             return [false, $tab['quelle'] === 'gelernt'
                 ? IRHubText::t('⚠️ There is no code yet for "%s". Learn it in the instance under "Learn codes".', $this->zustandText($z))
@@ -500,6 +528,8 @@ class IRHubKlima extends IPSModule
             'modus'   => in_array($z['modus'] ?? '', $modi, true) ? $z['modus'] : ($modi[0] ?? 'cool'),
             'luefter' => in_array($z['luefter'] ?? '', $tab['luefter'], true) ? $z['luefter'] : ($tab['luefter'][0] ?? 'auto'),
             'temp'    => (float)($z['temp'] ?? max((float)$tab['minTemp'], min((float)$tab['maxTemp'], 22.0))),
+            // Swing-Stufe (nur Codetabellen mit „swingModes"); ohne Auswahl gilt die erste Stufe der Tabelle.
+            'swing'   => in_array($z['swing'] ?? '', (array)($tab['swing'] ?? []), true) ? $z['swing'] : ((array)($tab['swing'] ?? []))[0] ?? '',
         ];
     }
 
@@ -508,7 +538,11 @@ class IRHubKlima extends IPSModule
         if (!$z['ein']) {
             return IRHubText::t('Off');
         }
-        return IRHubText::t('%s, fan %s, %s °C', IRHubKlimaTabelle::betriebsartName((string)$z['modus']), IRHubKlimaTabelle::luefterName((string)$z['luefter']), $this->zahl((float)$z['temp']));
+        $text = IRHubText::t('%s, fan %s, %s °C', IRHubKlimaTabelle::betriebsartName((string)$z['modus']), IRHubKlimaTabelle::luefterName((string)$z['luefter']), $this->zahl((float)$z['temp']));
+        if (($z['swing'] ?? '') !== '' && count((array)($this->tabelle()['swing'] ?? [])) > 1) {
+            $text = IRHubText::t('%s, louvres %s', $text, IRHubKlimaTabelle::swingName((string)$z['swing']));
+        }
+        return $text;
     }
 
     /** Wert der Variable → Betriebsart, wie die aktuelle Tabelle sie schreibt (fan oder fan_only). */
@@ -549,6 +583,14 @@ class IRHubKlima extends IPSModule
         if (count($luefter) > 1) {
             $this->EnableAction('Luefter');
         }
+        $swing = [];
+        foreach ((array)($tab['swing'] ?? []) as $i => $s) {
+            $swing[] = ['Value' => $i, 'Caption' => IRHubKlimaTabelle::swingName($s), 'IconActive' => false, 'IconValue' => '', 'Color' => -1];
+        }
+        $this->MaintainVariable('Swing', IRHubText::t('Louvres'), VARIABLETYPE_INTEGER, ['PRESENTATION' => VARIABLE_PRESENTATION_ENUMERATION, 'OPTIONS' => json_encode($swing)], 5, count($swing) > 1);
+        if (count($swing) > 1) {
+            $this->EnableAction('Swing');
+        }
         $this->variablenSetzen($this->zustand(), $tab);
     }
 
@@ -562,6 +604,10 @@ class IRHubKlima extends IPSModule
         if (@$this->GetIDForIdent('Luefter')) {
             $i = array_search($z['luefter'], $tab['luefter'], true);
             $this->SetValue('Luefter', $i === false ? 0 : (int)$i);
+        }
+        if (@$this->GetIDForIdent('Swing')) {
+            $i = array_search($z['swing'] ?? '', (array)($tab['swing'] ?? []), true);
+            $this->SetValue('Swing', $i === false ? 0 : (int)$i);
         }
     }
 
@@ -705,7 +751,7 @@ class IRHubKlima extends IPSModule
             'Learning yourself: choose modes, fan levels and temperature range as narrowly as possible (each combination is one code). The assistant shows which state to set next on the original remote.',
             'The unit reports nothing back via infrared. If it was changed with the original remote, Symcon keeps showing the state last sent from here.',
             'Tile: place the instance in the tile visualization. −/+ change the target temperature (wait a moment, then it is sent), the symbols select the mode. "Send again" sends the last state once more, e.g. after someone used the original remote.',
-            IRHubText::t('Scripts: %s — all return true/false.', 'IRKLIMA_Setzen($id, true, "cool", 23, "auto"), IRKLIMA_Ausschalten($id), IRKLIMA_Wiederholen($id)'),
+            IRHubText::t('Scripts: %s — all return true/false.', 'IRKLIMA_Setzen($id, true, "cool", 23, "auto"), IRKLIMA_SwingSetzen($id, "off"), IRKLIMA_Ausschalten($id), IRKLIMA_Wiederholen($id)'),
         ];
     }
 

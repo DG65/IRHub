@@ -31,6 +31,9 @@ class IRHubKlimaTabelle
         'heat_cool' => [5, 'Heat/Cool'],
     ];
 
+    // Betriebsarten, die keine Solltemperatur kennen (ein Code gilt für alle Temperaturen).
+    public const OHNE_TEMPERATUR = ['dry', 'fan_only', 'fan'];
+
     // Symbole der Betriebsarten auf der Kachel.
     public const SYMBOLE = [
         'auto' => '🔄', 'cool' => '❄️', 'heat' => '🔥', 'dry' => '💧', 'fan_only' => '🌀', 'fan' => '🌀', 'heat_cool' => '🌡️',
@@ -42,6 +45,8 @@ class IRHubKlimaTabelle
         'high' => 'High', 'highest' => 'Highest', 'lowest' => 'Lowest', 'quiet' => 'Quiet', 'silent' => 'Quiet',
         'turbo' => 'Turbo', 'strong' => 'Strong', 'focus' => 'Focus', 'diffuse' => 'Diffuse', 'level1' => 'Level 1',
         'level2' => 'Level 2', 'level3' => 'Level 3', 'level4' => 'Level 4', 'level5' => 'Level 5',
+        'powerful' => 'Powerful', 'top' => 'Maximum', 'night' => 'Night', 'lowmedium' => 'Low–medium', 'mediumhigh' => 'Medium–high',
+        'econo' => 'Eco', 'breeze' => 'Breeze', 'nature' => 'Natural',
     ];
 
     public const SMARTIR_STAND = 'e4df2957ad915536f41ffb39daa96886d7cfe040';
@@ -153,8 +158,14 @@ class IRHubKlimaTabelle
         return $modus . '|' . $luefter . '|' . self::tempSchluessel($t, $schritt);
     }
 
-    /** Code für einen Zustand suchen; null, wenn die Tabelle keinen hat. */
-    public static function code(array $tab, bool $ein, string $modus, string $luefter, float $temp): ?string
+    /**
+     * Code für einen Zustand suchen; null, wenn die Tabelle keinen hat. Aufbau je Betriebsart (SmartIR):
+     * [Lüfter →] [Swing →] Temperatur → Code. Fehlt eine Ebene, wird sie übersprungen. Bei den temperatur-
+     * unabhängigen Betriebsarten (Entfeuchten, Lüften) gilt ein einzelner Eintrag für alle Lüfterstufen bzw.
+     * Temperaturen (SmartIR 5120: „dry" nur mit Lüfter „auto", beide nur unter Temperatur „10").
+     * $swing: gewünschte Swing-Stufe; leer oder unbekannt → erste Stufe der Tabelle.
+     */
+    public static function code(array $tab, bool $ein, string $modus, string $luefter, float $temp, string $swing = ''): ?string
     {
         $b = $tab['befehle'] ?? [];
         if (!$ein) {
@@ -165,27 +176,40 @@ class IRHubKlimaTabelle
             return $off !== '' ? $off : null;
         }
         $ebene = $b[$modus] ?? null;
-        if (!is_array($ebene)) {
-            return null;
+        $unabhaengig = in_array($modus, self::OHNE_TEMPERATUR, true);
+        // Lüfterebene: Schlüssel aus der Lüfterliste der Tabelle.
+        if (is_array($ebene) && !self::istTemperaturEbene($ebene) && self::istEbeneAus($ebene, (array)($tab['luefter'] ?? []), $luefter)) {
+            $ebene = $ebene[$luefter] ?? ($unabhaengig && count($ebene) === 1 ? reset($ebene) : null);
         }
-        // Betriebsarten ohne Lüfterebene (z. B. „dry" bei manchen Tabellen) direkt nach Temperatur.
-        $ebene = $ebene[$luefter] ?? (self::istTemperaturEbene($ebene) ? $ebene : null);
+        // Swing-Ebene: gewünschte Stufe, sonst die erste.
+        if (is_array($ebene) && !self::istTemperaturEbene($ebene)) {
+            $ebene = ($swing !== '' && isset($ebene[$swing])) ? $ebene[$swing] : reset($ebene);
+        }
         if (!is_array($ebene)) {
             return is_string($ebene) && $ebene !== '' ? $ebene : null;
-        }
-        if (!self::istTemperaturEbene($ebene)) {
-            // Swing-Ebene: erste Swing-Einstellung nehmen.
-            $ebene = reset($ebene);
-            if (!is_array($ebene)) {
-                return is_string($ebene) && $ebene !== '' ? $ebene : null;
-            }
         }
         foreach ([self::tempSchluessel($temp, (float)($tab['schritt'] ?? 1)), (string)(int)round($temp), number_format($temp, 1, '.', '')] as $k) {
             if (isset($ebene[$k]) && is_string($ebene[$k]) && $ebene[$k] !== '') {
                 return $ebene[$k];
             }
         }
+        // Temperaturunabhängige Betriebsart: nur ein Code (SmartIR legt ihn unter irgendeine Temperatur, z. B. „10").
+        if ($unabhaengig && count($ebene) === 1 && is_string(reset($ebene)) && reset($ebene) !== '') {
+            return (string)reset($ebene);
+        }
         return null;
+    }
+
+    /** Gehören die Schlüssel dieser Ebene zur Liste (z. B. Lüfterstufen)? */
+    private static function istEbeneAus(array $ebene, array $liste, string $gesucht): bool
+    {
+        $liste[] = $gesucht;
+        foreach (array_keys($ebene) as $k) {
+            if (in_array((string)$k, $liste, true)) {
+                return true;
+            }
+        }
+        return false;
     }
 
     private static function istTemperaturEbene(array $ebene): bool
@@ -234,6 +258,19 @@ class IRHubKlimaTabelle
     }
 
     /** Anzeigename einer Lüfterstufe (übersetzt); unbekannte Stufen behalten ihren SmartIR-Schlüssel. */
+    // Swing-Stufen (SmartIR „swingModes") englisch, übersetzt erst beim Anzeigen (swingName()).
+    public const SWING_NAMEN = [
+        'on' => 'On', 'off' => 'Off', 'swing' => 'Swing', 'stop' => 'Stop', 'stop_swing' => 'Stopped',
+        'swing_eko' => 'Swing (eco)', 'stop_swing_eko' => 'Stopped (eco)', 'auto' => 'Auto',
+        'vertical' => 'Vertical', 'horizontal' => 'Horizontal', 'both' => 'Both',
+    ];
+
+    public static function swingName(string $s): string
+    {
+        $name = self::SWING_NAMEN[strtolower($s)] ?? null;
+        return $name === null ? ucfirst(str_replace('_', ' ', $s)) : IRHubText::t($name);
+    }
+
     public static function luefterName(string $l): string
     {
         $name = self::LUEFTER_NAMEN[strtolower($l)] ?? null;

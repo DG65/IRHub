@@ -1,5 +1,13 @@
 # Changelog
 
+## 0.9.5 (16.11.2026)
+
+Anlass: Forum 15./16.11.2026 (Daikin FTXF mit SmartIR-Tabellen).
+- Klimaanlage: Lamellen (Swing) wählbar, wenn die Codetabelle Swing-Stufen kennt (`swingModes`): Variable „Lamellen“, Auswahl in der Kachel, `IRKLIMA_SwingSetzen($id, $Stufe)`. Bisher galt immer die erste Stufe der Tabelle.
+- Fehler behoben: Entfeuchten und Lüften fanden keinen Code, wenn die Tabelle sie temperaturunabhängig ablegt (SmartIR 5120: nur Temperatur „10“, Entfeuchten nur Lüfter „auto“). Für diese beiden Betriebsarten gilt ein einzelner Code jetzt für alle Temperaturen bzw. Lüfterstufen; Kühlen/Heizen bleiben temperaturgenau.
+- Fehler behoben: Codes mit überzähligen Base64-Füllzeichen („==“, SmartIR 1115) galten als unlesbar; Home Assistant liest sie, IRHub jetzt auch.
+- Lüfternamen ergänzt: Powerful, Maximum, Nacht, Niedrig–mittel, Mittel–hoch, Eco, Brise, Natürlich.
+
 ## 0.9.4 (09.11.2026)
 
 - Formulare nicht mehr selbst übersetzt (Store-Checkliste Punkt 25, Review WPModbusHub 06.11.2026): feste Beschriftungen, Rückfragen und Optionen bleiben englischer Quelltext, die Konsole übersetzt sie über locale.json. Selbst übersetzt werden nur noch Texte mit eingesetzten Werten, Meldungen, Variablennamen, Listeninhalte und die Kacheln.

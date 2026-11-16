@@ -59,7 +59,10 @@ class IRHubCode
                 return ['paket' => self::zuschneiden($paket), 'format' => 'Hex'];
             }
         }
-        $roh = base64_decode(strtr($text, '-_', '+/'), true);
+        // Füllzeichen neu setzen: manche SmartIR-Tabellen (z. B. 1115) hängen „==" an Codes, deren Länge schon
+        // ohne sie stimmt bzw. nicht dazu passt; Python/Home Assistant überliest das, PHP strikt nicht (Forum 16.11.2026).
+        $b64 = rtrim((string)preg_replace('/\s+/', '', strtr($text, '-_', '+/')), '=');
+        $roh = strlen($b64) % 4 === 1 ? false : base64_decode($b64 . str_repeat('=', (4 - strlen($b64) % 4) % 4), true);
         if (is_string($roh) && strlen($roh) >= 4 && self::typBekannt(ord($roh[0]))) {
             return ['paket' => self::zuschneiden($roh), 'format' => 'Base64'];
         }

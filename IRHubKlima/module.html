@@ -102,6 +102,7 @@ function aendern(was, wert) {
   if (was === 'ein') { plan.ein = !plan.ein; }
   if (was === 'modus') { plan.modus = wert; plan.ein = true; }
   if (was === 'luefter') { plan.luefter = wert; }
+  if (was === 'swing') { plan.swing = wert; }
   zeichnen(); senden(true);
 }
 
@@ -124,6 +125,11 @@ function zeichnen() {
   if (d.luefterListe.length > 1) {
     h += '<div><div class="abschnitt">' + esc(T('Fan')) + '</div><div class="chips">' + d.luefterListe.map(function (l) {
       return '<button class="chip luefter' + (p.luefter === l.key ? ' an' : '') + '" data-was="luefter" data-wert="' + esc(l.key) + '">' + esc(l.name) + '</button>';
+    }).join('') + '</div></div>';
+  }
+  if (d.swingListe && d.swingListe.length > 1) {
+    h += '<div><div class="abschnitt">' + esc(T('Louvres')) + '</div><div class="chips">' + d.swingListe.map(function (s) {
+      return '<button class="chip luefter' + (p.swing === s.key ? ' an' : '') + '" data-was="swing" data-wert="' + esc(s.key) + '">' + esc(s.name) + '</button>';
     }).join('') + '</div></div>';
   }
   var stand = d.gesendet ? T('last sent %s', new Date(d.gesendet * 1000).toLocaleTimeString(deutsch() ? 'de-DE' : 'en-GB', {hour: '2-digit', minute: '2-digit'})) : T('nothing sent yet');
@@ -170,7 +176,7 @@ function handleMessage(raw) {
   var neu = typeof raw === 'string' ? JSON.parse(raw) : raw;
   daten = neu;
   if (!uhr || neu.rueck) {
-    plan = {ein: neu.ein, modus: neu.modus, luefter: neu.luefter, temp: neu.temp};
+    plan = {ein: neu.ein, modus: neu.modus, luefter: neu.luefter, temp: neu.temp, swing: neu.swing};
   }
   if (neu.rueck) {
     clearTimeout(uhr); uhr = null;

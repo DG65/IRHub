@@ -34,6 +34,16 @@
   deutschen Erwartungen werden dann rot, nichts darf abstürzen), `IRHUB_FORMULARE=1` zeigt alle Formulartexte.
 - Begriff: Funk-Mitschnitt = „RF capture". Aliase in module.json bleiben deutsch (wie RoboHub).
 
+## Lamellen/Swing (0.9.5)
+
+- `IRHubKlimaTabelle::code(..., $swing)`: Ebenen je Betriebsart [Lüfter →] [Swing →] Temperatur; leere/unbekannte Swing-Stufe
+  → erste. Zustand trägt `swing`, Variable `Swing` (Name „Lamellen“) nur bei ≥ 2 Stufen, Kachel `swingListe`.
+- Temperaturunabhängig (`OHNE_TEMPERATUR` = dry, fan_only, fan): einzelner Code gilt für alle Temperaturen/Lüfter. Nur dort,
+  sonst würde ein Kühlen-Code für eine falsche Temperatur gesendet.
+- Daikin-Befund 15./16.11.2026 (Forum, Christian, FTXF, Fernbedienung ARC480A93): SmartIR 5120 (ARC433B51, Daikin-280-Rahmen
+  `11 DA 27 00 …`, Byte 8 unteres Halbbyte = Swing) läuft bei ihm mit Swing; 1115 (ftxb-c) ist ein anderes Protokoll
+  (`16 12 …`). Nicht gebaut: Swing-Halbbyte in Daikin-Codes selbst setzen, Export der Klima-Codes.
+
 ## Protokoll — belegte Fakten
 
 - Referenz **DAB-LABS/broadlink-async 1.2.0** (MIT, von HA genutzt), nicht mjg59 0.19.0.

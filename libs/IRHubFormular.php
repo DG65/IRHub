@@ -66,6 +66,10 @@ trait IRHubFormular
         '0.9.2' => [
             '• Faster forms: IRHub asks Symcon for each text only once and remembers the translation.',
         ],
+        '0.9.5' => [
+            '• 🌀 Air conditioner: louvres (swing) selectable when the code table knows swing settings, as variable “Louvres”, on the tile and via IRKLIMA_SwingSetzen.',
+            '• Fixed: code tables with temperature-independent dehumidify/fan modes (e.g. Daikin 5120) and tables with surplus padding characters (e.g. Daikin 1115) now work.',
+        ],
     ];
 
     private static $IRHUB_REPO_URL     = 'https://github.com/DG65/IRHub';

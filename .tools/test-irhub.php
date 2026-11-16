@@ -550,6 +550,26 @@ pruef('Hex-Code in Base64 gewandelt', $t['befehle']['heat']['low']['on']['16'] =
 pruef('Code mit Swing-Ebene gefunden', $K::code($t, true, 'cool', 'low', 17) === $b64);
 pruef('Aus-Code', $K::code($t, false, 'cool', 'low', 17) === $b64);
 pruef('Fehlende Kombination → null', $K::code($t, true, 'cool', 'auto', 18) === null);
+// Live-Fund Forum 16.11.2026 (Christian, Daikin): SmartIR 1115 hängt „==" an Codes, deren Länge das nicht verträgt
+// (Länge % 4 = 2 + „=="). Home Assistant liest sie, IRHub lehnte alle 1801 ab.
+$ohneFuell = base64_encode(str_repeat("\x26\x00\x06\x00\x12\x34", 2));   // 12 Bytes → 16 Zeichen ohne Füllzeichen
+pruef('Base64 mit überzähligen Füllzeichen lesbar (SmartIR 1115)', ($C::einlesen($ohneFuell . '==')['format'] ?? '') === 'Base64'
+    && $C::einlesen($ohneFuell . '==')['paket'] === $C::einlesen($ohneFuell)['paket']);
+pruef('Base64 ohne Füllzeichen lesbar', ($C::einlesen(rtrim(base64_encode("\x26\x00\x02\x00\x12\x34\x56"), '='))['format'] ?? '') === 'Base64');
+pruef('Kaputtes Base64 bleibt ein Fehler', isset($C::einlesen('JgA=x')['fehler']) && isset($C::einlesen('JgAWA')['fehler']));
+// Live-Fund 16.11.2026: SmartIR 5120 legt „dry"/„fan_only" temperaturunabhängig unter Temperatur „10" ab, „dry" nur mit
+// Lüfter „auto" — IRHub fand für Entfeuchten und Lüften keinen Code.
+$tu = ['schritt' => 1, 'luefter' => ['auto', 'low'], 'swing' => ['on', 'off'], 'befehle' => [
+    'dry' => ['auto' => ['on' => ['10' => 'D1'], 'off' => ['10' => 'D2']]],
+    'fan_only' => ['low' => ['on' => ['10' => 'F1']], 'auto' => ['on' => ['10' => 'F2']]],
+    'cool' => ['low' => ['on' => ['16' => 'C1'], 'off' => ['16' => 'C2']]],
+]];
+pruef('Entfeuchten: ein Code für jede Temperatur und jeden Lüfter', $K::code($tu, true, 'dry', 'low', 24) === 'D1' && $K::code($tu, true, 'dry', 'auto', 18, 'off') === 'D2');
+pruef('Lüften: Lüfterstufe wird beachtet, Temperatur nicht', $K::code($tu, true, 'fan_only', 'low', 22) === 'F1' && $K::code($tu, true, 'fan_only', 'auto', 22) === 'F2');
+pruef('Kühlen bleibt temperaturgenau (kein Ersatzcode)', $K::code($tu, true, 'cool', 'low', 18) === null && $K::code($tu, true, 'cool', 'auto', 16) === null);
+pruef('Swing-Stufe wählbar, unbekannt → erste Stufe', $K::code($tu, true, 'cool', 'low', 16, 'off') === 'C2' && $K::code($tu, true, 'cool', 'low', 16) === 'C1'
+    && $K::code($tu, true, 'cool', 'low', 16, 'quer') === 'C1');
+pruef('Swing-Namen übersetzt, unbekannte lesbar', $K::swingName('off') === 'Aus' && $K::swingName('stop_swing_eko') === 'Angehalten (Eco)' && $K::swingName('up_down') === 'Up down');
 pruef('Fremder Controller abgelehnt', isset($K::ausSmartIR((string)json_encode(['supportedController' => 'Xiaomi', 'commands' => []]))['fehler']));
 $lt = $K::lernTabelle(['cool'], ['auto'], 20, 21, 0.5, ['cool|auto|20.5' => $b64]);
 pruef('Lerntabelle 0,5 °C: Schlüssel', array_map('strval', array_keys($lt['befehle']['cool']['auto'])) === ['20', '20.5', '21'] && $K::code($lt, true, 'cool', 'auto', 20.5) === $b64);
@@ -1067,6 +1087,39 @@ $kd = json_decode(end($KL->visu), true);
 pruef('Kachel: Betriebsarten mit Symbol', $kd['modi'][0]['symbol'] === '❄️' && count($kd['luefterListe']) === 2);
 
 // ================================================================== 6. Formulare und Store-Regeln
+
+abschnitt('Lamellen (Swing)');
+// Wunsch Forum 15./16.11.2026 (Christian, Daikin FTXF): Swing an/aus wählen. Eigene Klima-Instanz mit einer Tabelle,
+// deren Codes je Swing-Stufe verschieden sind.
+$sw = [];
+foreach (['A' => 3000, 'B' => 3100, 'C' => 3200, 'D' => 3300] as $swK => $swP) {
+    $sw[$swK] = bin2hex(IRHubCode::pulseZuPaket([$swP, 500, 400, 400]));
+}
+$swTab = json_encode(['manufacturer' => 'Daikin', 'supportedModels' => ['Test'], 'supportedController' => 'Broadlink', 'commandsEncoding' => 'Base64',
+    'minTemperature' => 18, 'maxTemperature' => 19, 'precision' => 1, 'operationModes' => ['cool', 'dry'], 'fanModes' => ['auto'], 'swingModes' => ['on', 'off'],
+    'commands' => ['off' => $sw['A'], 'cool' => ['auto' => ['on' => ['18' => $sw['B'], '19' => $sw['B']], 'off' => ['18' => $sw['C'], '19' => $sw['C']]]],
+        'dry' => ['auto' => ['on' => ['10' => $sw['D']], 'off' => ['10' => $sw['D']]]]]]);
+$swId = neu('IRHubKlima', $bl);
+$SW = $GLOBALS['INST'][$swId];
+$SW->props['Quelle'] = 'smartir';
+$SW->ApplyChanges();
+$SW->TabelleHochladen(base64_encode((string)$swTab));
+$paketVon = function (string $hex) use ($C) { return $C::einlesen($hex)['paket']; };
+pruef('Variable „Lamellen" mit zwei Stufen, schaltbar', isset($SW->vars['Swing']) && ($SW->vars['Swing']['action'] ?? false) === true
+    && strpos((string)($SW->vars['Swing']['pres']['OPTIONS'] ?? ''), 'Ein') !== false, json_encode($SW->vars['Swing'] ?? null, JSON_UNESCAPED_UNICODE));
+pruef('Ohne Auswahl: erste Stufe der Tabelle', $SW->Setzen(true, 'cool', 18, '') && end($sim->gesendet) === $paketVon($sw['B']));
+$SW->RequestAction('Swing', 1);
+pruef('Variable auf „Aus": Code ohne Swing gesendet, Variable folgt', end($sim->gesendet) === $paketVon($sw['C']) && $SW->vars['Swing']['value'] === 1);
+pruef('Stufe bleibt bei der nächsten Änderung erhalten', $SW->Setzen(true, 'cool', 19, '') && end($sim->gesendet) === $paketVon($sw['C']));
+pruef('Skript: IRKLIMA_SwingSetzen', $SW->SwingSetzen('on') && end($sim->gesendet) === $paketVon($sw['B']) && $SW->SwingSetzen('quer') === false);
+pruef('Entfeuchten temperaturunabhängig gesendet', $SW->Setzen(true, 'dry', 19, '') && end($sim->gesendet) === $paketVon($sw['D']));
+$SW->RequestAction('KachelZustand', json_encode(['ein' => true, 'modus' => 'cool', 'luefter' => 'auto', 'temp' => 18, 'swing' => 'off']));
+$swKd = json_decode(end($SW->visu), true);
+pruef('Kachel: Lamellen-Auswahl und Rückmeldung', count($swKd['swingListe']) === 2 && $swKd['swing'] === 'off' && strpos($swKd['rueck'], 'Lamellen Aus') !== false
+    && end($sim->gesendet) === $paketVon($sw['C']), $swKd['rueck'] ?? '');
+$SW->props['Quelle'] = 'gelernt';
+$SW->ApplyChanges();
+pruef('Selbst gelernte Codes: keine Lamellen-Variable', !isset($SW->vars['Swing']));
 
 abschnitt('Formulare und Store-Regeln');
 foreach ([$cfg, $bl, $fb, $kl] as $id) {

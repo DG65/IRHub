@@ -3,7 +3,7 @@
 # IRHub
 
 ![Symcon](https://img.shields.io/badge/Symcon-PHPModul-blue)
-![Module Version](https://img.shields.io/badge/Module-0.9.4-informational)
+![Module Version](https://img.shields.io/badge/Module-0.9.5-informational)
 ![Symcon Version](https://img.shields.io/badge/Symcon-9.0%2B-informational)
 ![License](https://img.shields.io/badge/License-PolyForm%20Noncommercial%201.0.0-orange)
 [![Check Style](https://github.com/DG65/IRHub/actions/workflows/check-style.yml/badge.svg)](https://github.com/DG65/IRHub/actions/workflows/check-style.yml)
@@ -120,6 +120,7 @@ The unit reports nothing back via infrared; IRHub shows the last sent state.
 
 ```php
 IRKLIMA_Setzen($id, true, 'cool', 23, 'auto');   // on, cooling, 23 °C, fan automatic
+IRKLIMA_SwingSetzen($id, 'off');                  // louvre setting as named in the code table (e.g. on/off, swing/stop)
 IRKLIMA_Ausschalten($id);
 IRKLIMA_Wiederholen($id);                          // send the last state again
 ```
