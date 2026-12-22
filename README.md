@@ -3,7 +3,7 @@
 # IRHub
 
 ![Symcon](https://img.shields.io/badge/Symcon-PHPModul-blue)
-![Modul Version](https://img.shields.io/badge/Modul-0.9.5-informational)
+![Modul Version](https://img.shields.io/badge/Modul-0.9.6-informational)
 ![Symcon Version](https://img.shields.io/badge/Symcon-9.0%2B-informational)
 ![License](https://img.shields.io/badge/License-PolyForm%20Noncommercial%201.0.0-orange)
 [![Check Style](https://github.com/DG65/IRHub/actions/workflows/check-style.yml/badge.svg)](https://github.com/DG65/IRHub/actions/workflows/check-style.yml)
@@ -85,12 +85,18 @@ Sender-Nummer. Das ist eine Schätzung: Sender mit gleich eingestellter Adresse 
 zusammen, Signale mit anderer Kodierung erscheinen als „nicht lesbar", Signale der KeeLoq-Bauart
 als „Wechselcode?".
 
+**Rohdaten für eigene Auswertungen:** Die Variable „Funk-Rohdaten (JSON)" (Ident `FunkRoh`) enthält nach jedem
+Empfang das vollständige Telegramm: `zeitpunkt`, `zeit` (Unixzeit mit Millisekunden), `mhz`, `bits` (leer, wenn nicht
+lesbar), `pulse_us` und `code`. Sie wird bei jedem Empfang geschrieben, auch bei Wiederholungen und unbekannten
+Signalen, und eignet sich als Auslöser für ein eigenes Skript.
+
 **Export:** Das Protokoll lässt sich als CSV (für Excel) oder JSON herunterladen, die gelernten
 Befehle einer Fernbedienung ebenso. Die JSON-Datei der Befehle (`{"Name": "Code"}`) lässt sich wieder
 einlesen; Gruppe, Symbol und Szenen sind darin nicht enthalten.
 
 Ein Broadlink empfängt nur im Lernmodus und hält dort genau ein Signal. Der Mitschnitt schaltet
-ihn deshalb fortlaufend scharf; die Leuchte kann dabei dauerhaft an sein. Lernt oder sendet eine
+ihn deshalb fortlaufend scharf; die Leuchte kann dabei dauerhaft an sein. Sehr schnell aufeinander
+folgende Tastendrücke können trotzdem verloren gehen. Lernt oder sendet eine
 Fernbedienung, pausiert er kurz. Wechselcode-Sender (Somfy RTS, moderne Garagentore) lassen sich
 protokollieren, aber nicht sinnvoll nachsenden.
 

@@ -71,7 +71,7 @@ class IRHubBroadlink extends IPSModule
         $this->RegisterAttributeString('Geraet', '{}');
         $this->RegisterAttributeString('LetzterFehler', '');
         $this->RegisterAttributeString('Protokoll', '[]');
-        $this->RegisterAttributeString('FunkSender', '[]');          // bekannte Sender [{nr, laenge, basis, adresse}]
+        $this->RegisterAttributeString('FunkSender', '[]');          // bekannte Sender [{nr, laenge, basis, adresse, bits, lage}]
         $this->RegisterAttributeInteger('MitschnittScharf', 0);      // Zeitpunkt des letzten Scharfschaltens, 0 = neu scharf schalten
         $this->RegisterAttributeInteger('MitschnittPauseBis', 0);
         $this->registerFormAttributes();
@@ -95,6 +95,7 @@ class IRHubBroadlink extends IPSModule
         $mitschnitt = $this->ReadPropertyBoolean('Mitschnitt');
         $this->MaintainVariable('Funksignal', IRHubText::t('Last RF signal'), VARIABLETYPE_STRING, ['PRESENTATION' => VARIABLE_PRESENTATION_VALUE_PRESENTATION], 10, $mitschnitt);
         $this->MaintainVariable('FunkErkannt', IRHubText::t('Detected RF signal'), VARIABLETYPE_STRING, ['PRESENTATION' => VARIABLE_PRESENTATION_VALUE_PRESENTATION], 11, $mitschnitt);
+        $this->MaintainVariable('FunkRoh', IRHubText::t('RF raw data (JSON)'), VARIABLETYPE_STRING, ['PRESENTATION' => VARIABLE_PRESENTATION_VALUE_PRESENTATION], 12, $mitschnitt);
         $this->WriteAttributeInteger('MitschnittScharf', 0);
         $this->SetTimerInterval('Mitschnitt', $mitschnitt && $this->host() !== '' ? 1000 : 0);
 
@@ -376,8 +377,10 @@ class IRHubBroadlink extends IPSModule
         if ($r === null) {
             return; // −5/−10: noch nichts empfangen; andere Fehler pflegen Status und Log in mitSitzung()
         }
-        // Ein Signal je Lernsitzung: sofort neu scharf schalten.
-        $this->WriteAttributeInteger('MitschnittScharf', 0);
+        // Ein Signal je Lernsitzung: noch vor dem Auswerten neu scharf schalten, sonst geht der nächste Tastendruck
+        // bis zum folgenden Takt verloren. Klappt es nicht, versucht es der nächste Takt.
+        $neu = $this->rm(IRHubBroadlinkProtokoll::CMD_RF_SUCHEN, IRHubBroadlinkProtokoll::frequenzDaten($mhz));
+        $this->WriteAttributeInteger('MitschnittScharf', $neu === null ? 0 : time());
         $paket = IRHubCode::funkAusrichten(IRHubCode::zuschneiden($r));
         if (strlen($paket) < 6 || !IRHubCode::istFunk($paket)) {
             return;
@@ -389,6 +392,11 @@ class IRHubBroadlink extends IPSModule
     {
         $protokoll = $this->protokoll();
         $code = IRHubCode::base64($paket);
+        if (ord($paket[0]) === IRHubCode::TYP_RM4_RF && strlen($paket) >= 8) {
+            $mhz = unpack('V', substr($paket, 4, 4))[1] / 1000;
+        }
+        // Rohdaten zuerst: vor Gruppierung und Erkennung, für eigene Auswertungen (auch per Ereignis auf „Funksignal").
+        $this->SetValue('FunkRoh', $this->rohdaten($paket, $code, $mhz));
         $erkannt = $this->erkennen($paket);
         $letzter = $protokoll[0] ?? null;
         if ($letzter !== null && $zeit - (int)$letzter['bis'] <= self::WIEDERHOLUNG_S && IRHubCode::aehnlich($paket, IRHubCode::ausBase64($letzter['code']))) {
@@ -396,10 +404,8 @@ class IRHubBroadlink extends IPSModule
             $protokoll[0]['wdh'] = (int)$letzter['wdh'] + 1;
             $protokoll[0]['bis'] = $zeit;
         } else {
-            if (ord($paket[0]) === IRHubCode::TYP_RM4_RF && strlen($paket) >= 8) {
-                $mhz = unpack('V', substr($paket, 4, 4))[1] / 1000;
-            }
-            array_unshift($protokoll, ['zeit' => $zeit, 'bis' => $zeit, 'mhz' => $mhz, 'code' => $code, 'wdh' => 1, 'erkannt' => $erkannt] + $this->senderZuordnen($paket));
+            $sender = $this->senderZuordnen($paket, $protokoll);
+            array_unshift($protokoll, ['zeit' => $zeit, 'bis' => $zeit, 'mhz' => $mhz, 'code' => $code, 'wdh' => 1, 'erkannt' => $erkannt] + $sender);
             $protokoll = array_slice($protokoll, 0, self::PROTOKOLL_MAX);
         }
         $this->WriteAttributeString('Protokoll', (string)json_encode($protokoll));
@@ -412,31 +418,66 @@ class IRHubBroadlink extends IPSModule
         $this->UpdateFormField('SenderZeile', 'caption', $this->senderZeile());
     }
 
+    /** Ein Empfang als JSON; Schlüssel wie im Export. „zeit" mit Millisekunden, damit jeder Empfang den Wert ändert. */
+    private function rohdaten(string $paket, string $code, float $mhz): string
+    {
+        $jetzt = microtime(true);
+        return (string)json_encode([
+            'zeitpunkt' => date('c', (int)$jetzt), 'zeit' => round($jetzt, 3), 'mhz' => round($mhz, 3),
+            'bits' => IRHubCode::funkBits($paket)['bits'] ?? '', 'pulse_us' => IRHubCode::paketZuPulse($paket), 'code' => $code,
+        ], JSON_UNESCAPED_SLASHES);
+    }
+
     /**
      * Welchem Sender gehört das Signal? Gleiche Bitlänge, Pulsbreite höchstens Faktor 1,3 verschieden,
-     * gleiche Adressbits. Neue Sender bekommen die nächste Nummer. Heuristik: Sender mit fest
-     * eingestellter gleicher Adresse (DIP-Schalter) fallen zusammen.
+     * gleiche Adressbits. Ob die Adresse vorn oder hinten steht, zeigt bei unbekannter Bauart erst die zweite
+     * Taste; dann werden die Tasten der bisherigen Einträge dieses Senders in $protokoll neu bestimmt.
+     * Neue Sender bekommen die nächste Nummer. Heuristik: Sender mit fest eingestellter gleicher Adresse
+     * (DIP-Schalter) fallen zusammen.
      */
-    private function senderZuordnen(string $paket): array
+    private function senderZuordnen(string $paket, array &$protokoll): array
     {
         $f = IRHubCode::funkBits($paket);
         if ($f === null) {
             return ['sender' => 0, 'taste' => '', 'wechselcode' => false];
         }
-        $s = IRHubCode::funkSender($f['bits']);
+        $vorn = IRHubCode::funkSender($f['bits']);
+        $hinten = IRHubCode::funkSender($f['bits'], true);
         $bekannt = json_decode((string)$this->ReadAttributeString('FunkSender'), true);
         $bekannt = is_array($bekannt) ? $bekannt : [];
         $laenge = strlen($f['bits']);
-        foreach ($bekannt as $b) {
-            if ((int)$b['laenge'] === $laenge && $b['adresse'] === $s['adresse']
-                && max($b['basis'], $f['basis']) / max(1, min($b['basis'], $f['basis'])) <= 1.3) {
-                return ['sender' => (int)$b['nr'], 'taste' => $s['taste'], 'wechselcode' => $s['wechselcode']];
+        foreach ($bekannt as $i => $b) {
+            if ((int)$b['laenge'] !== $laenge || max($b['basis'], $f['basis']) / max(1, min($b['basis'], $f['basis'])) > 1.3) {
+                continue;
             }
+            $lage = (string)($b['lage'] ?? '');
+            if ($lage !== 'hinten' && $b['adresse'] === $vorn['adresse']) {
+                if ($lage === '' && ($b['bits'] ?? '') !== $f['bits']) {
+                    $bekannt[$i]['lage'] = 'vorn';
+                    $this->WriteAttributeString('FunkSender', (string)json_encode($bekannt));
+                }
+                return ['sender' => (int)$b['nr'], 'taste' => $vorn['taste'], 'wechselcode' => $vorn['wechselcode']];
+            }
+            if ($lage === 'vorn' || !isset($b['bits']) || IRHubCode::adresseFest($laenge)
+                || IRHubCode::funkSender((string)$b['bits'], true)['adresse'] !== $hinten['adresse']) {
+                continue;
+            }
+            if ($lage === '') {
+                $bekannt[$i]['lage'] = 'hinten';
+                $this->WriteAttributeString('FunkSender', (string)json_encode($bekannt));
+                foreach ($protokoll as $n => $e) {
+                    $alt = (int)($e['sender'] ?? 0) === (int)$b['nr'] ? IRHubCode::funkBits(IRHubCode::ausBase64((string)$e['code'])) : null;
+                    if ($alt !== null) {
+                        $protokoll[$n]['taste'] = IRHubCode::funkSender($alt['bits'], true)['taste'];
+                    }
+                }
+            }
+            return ['sender' => (int)$b['nr'], 'taste' => $hinten['taste'], 'wechselcode' => false];
         }
         $nr = count($bekannt) > 0 ? max(array_column($bekannt, 'nr')) + 1 : 1;
-        $bekannt[] = ['nr' => $nr, 'laenge' => $laenge, 'basis' => $f['basis'], 'adresse' => $s['adresse']];
+        $bekannt[] = ['nr' => $nr, 'laenge' => $laenge, 'basis' => $f['basis'], 'adresse' => $vorn['adresse'], 'bits' => $f['bits'], 'lage' => ''];
         $this->WriteAttributeString('FunkSender', (string)json_encode($bekannt));
-        return ['sender' => $nr, 'taste' => $s['taste'], 'wechselcode' => $s['wechselcode']];
+        return ['sender' => $nr, 'taste' => $vorn['taste'], 'wechselcode' => $vorn['wechselcode']];
     }
 
     /** Einträge aus Versionen vor 0.8.0 nachträglich einem Sender zuordnen, älteste zuerst. */
@@ -446,7 +487,8 @@ class IRHubBroadlink extends IPSModule
         $geaendert = false;
         for ($i = count($protokoll) - 1; $i >= 0; $i--) {
             if (!array_key_exists('sender', $protokoll[$i])) {
-                $protokoll[$i] += $this->senderZuordnen(IRHubCode::ausBase64((string)$protokoll[$i]['code']));
+                $sender = $this->senderZuordnen(IRHubCode::ausBase64((string)$protokoll[$i]['code']), $protokoll);
+                $protokoll[$i] += $sender;
                 $geaendert = true;
             }
         }
@@ -746,7 +788,7 @@ class IRHubBroadlink extends IPSModule
             'Setup: connect the device to Wi-Fi with the Broadlink app, then set up nothing else in the app. If the device is locked in the app ("Lock device"), it refuses the local login — unlock it there.',
             'Preferably assign a fixed IP address in the router. Communication runs via UDP port 80 directly to the device, also across subnet and Docker boundaries, as long as the device is reachable.',
             'Remote controls and air conditioners are separate instances below this device — as many as you like per Broadlink.',
-            'RF capture (RM pro/pro+, RM4 pro): logs received RF signals with their time; the variable "Detected RF signal" is suitable as a trigger for events (e.g. wireless doorbell → push notification).',
+            'RF capture (RM pro/pro+, RM4 pro): logs received RF signals with their time; the variable "Detected RF signal" is suitable as a trigger for events (e.g. wireless doorbell → push notification); "RF raw data (JSON)" holds every received telegram for your own scripts.',
         ];
     }
 

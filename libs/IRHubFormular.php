@@ -70,6 +70,10 @@ trait IRHubFormular
             '• 🌀 Air conditioner: louvres (swing) selectable when the code table knows swing settings, as variable “Louvres”, on the tile and via IRKLIMA_SwingSetzen.',
             '• Fixed: code tables with temperature-independent dehumidify/fan modes (e.g. Daikin 5120) and tables with surplus padding characters (e.g. Daikin 1115) now work.',
         ],
+        '0.9.6' => [
+            '• Fixed: RF remotes whose signal begins with a start pulse are now read correctly. Previously different buttons could be mixed up or merged into one log entry.',
+            '• RF capture: new variable “RF raw data (JSON)” with the complete telegram of every reception, for your own scripts. The Broadlink is ready again sooner after a signal.',
+        ],
     ];
 
     private static $IRHUB_REPO_URL     = 'https://github.com/DG65/IRHub';

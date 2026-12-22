@@ -3,7 +3,7 @@
 # IRHub
 
 ![Symcon](https://img.shields.io/badge/Symcon-PHPModul-blue)
-![Module Version](https://img.shields.io/badge/Module-0.9.5-informational)
+![Module Version](https://img.shields.io/badge/Module-0.9.6-informational)
 ![Symcon Version](https://img.shields.io/badge/Symcon-9.0%2B-informational)
 ![License](https://img.shields.io/badge/License-PolyForm%20Noncommercial%201.0.0-orange)
 [![Check Style](https://github.com/DG65/IRHub/actions/workflows/check-style.yml/badge.svg)](https://github.com/DG65/IRHub/actions/workflows/check-style.yml)
@@ -85,12 +85,18 @@ share the same transmitter number. This is an estimate: transmitters with the sa
 (DIP switches) collapse into one, signals with a different encoding show up as "not readable", and
 signals of the KeeLoq type as "rolling code?".
 
+**Raw data for your own evaluation:** The variable "RF raw data (JSON)" (ident `FunkRoh`) holds the complete
+telegram after every reception: `zeitpunkt` (ISO time), `zeit` (Unix time with milliseconds), `mhz`, `bits` (empty if
+not readable), `pulse_us` and `code`. It is written on every reception, including repeats and unknown signals, and
+works as a trigger for your own script.
+
 **Export:** The log can be downloaded as CSV (for Excel) or JSON, and so can the learned commands
 of a remote control. The JSON file of the commands (`{"Name": "Code"}`) can be imported again;
 group, icon and scenes are not included.
 
 A Broadlink only receives in learning mode and holds exactly one signal there. The capture
-therefore re-arms it continuously; the LED may stay on permanently. While a remote control is
+therefore re-arms it continuously; the LED may stay on permanently. Button presses in very quick
+succession can still get lost. While a remote control is
 learning or sending, the capture pauses briefly. Rolling-code transmitters (Somfy RTS, modern
 garage doors) can be logged but not meaningfully replayed.
 

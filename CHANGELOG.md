@@ -1,5 +1,14 @@
 # Changelog
 
+## 0.9.6 (22.12.2026)
+
+Anlass: Forum 22.12.2026 (Deckenventilator mit 16 Funktasten am RM4 Pro).
+- Fehler behoben: Funksignale mit vorangestelltem Startpuls galten als „nicht lesbar“ und wurden nur grob verglichen; verschiedene Tasten wurden dadurch verwechselt oder zu einem Protokolleintrag zusammengefasst.
+- Nicht in Bits lesbare Signale werden Puls für Puls über eine ganze Wiederholung verglichen statt zu 90 % über die ersten 48 Pulse.
+- Sender-Erkennung: Die Adresse darf auch hinten im Signal stehen; welche Seite gilt, zeigt die zweite Taste.
+- Neue Variable „Funk-Rohdaten (JSON)“ (`FunkRoh`): jedes empfangene Telegramm vollständig, vor Gruppierung und Erkennung.
+- Der Broadlink wird nach einem Signal im selben Schritt neu scharf geschaltet statt erst im nächsten Sekundentakt.
+
 ## 0.9.5 (16.11.2026)
 
 Anlass: Forum 15./16.11.2026 (Daikin FTXF mit SmartIR-Tabellen).

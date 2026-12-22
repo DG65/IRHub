@@ -84,7 +84,7 @@
 - Kind-Aktionen lernen/sweep/funkSuchen/abholen → Pause 45 s; senden/abbrechen → neu scharf.
   Typ 0 (noch nicht per Hello gelernt) → warten, sonst falsches Paketformat.
 - Protokoll im Attribut (max. 200), Wiederholung = ähnliches Signal ≤ 3 s (`IRHubCode::aehnlich`:
-  erste 48 Pulse, ≥ 90 % innerhalb Faktor 1,6). Erkennung gegen `IRHUB_Exportieren` aller Kinder.
+  Bits, sonst ein ganzer Rahmen Puls für Puls innerhalb Faktor 1,6). Erkennung gegen `IRHUB_Exportieren` aller Kinder.
 - Übernahme per `IRHUB_Importieren`. Variablen `Funksignal`/`FunkErkannt` nur bei eingeschaltetem Mitschnitt.
 - **Live bestätigt 28.10.2026:** bei Albin getestet, „funktioniert einwandfrei" (Dietmar). Welches Modell
   (RM pro+ oder RM4 pro) und welche Sender, ist nicht überliefert. Noch nicht gezielt gemessen: Lücke beim
@@ -98,6 +98,10 @@
 - **Nur synthetische Signale geprüft**, an echten Sendern unbewiesen. Grenzen: gleiche DIP-Adresse fällt zusammen,
   andere Kodierungen (Manchester) = „nicht lesbar", Bit-Aufteilung ist Heuristik.
 - `aehnlich()` vergleicht jetzt Bits, wenn beide lesbar sind (vorher galten Tasten mit 1–2 Bits Unterschied als gleich).
+- **0.9.6 (Forum 22.12.2026, Martin/msiegw, 16 Tasten, RM4 Pro):** `rahmenBits()` prüft auch den Versatz um einen Startpuls
+  (65 Pulse = Startpuls + 32 Bit). Adresse vorn oder hinten (`lage` in `FunkSender`), erst ab der zweiten Taste bekannt; 24 Bit
+  und 60–70 Bit bleiben fest. `FunkRoh` = Rohdaten je Empfang. Neu scharf im selben Schritt (0x04 → 0x1B). **Nur an einem
+  nachgebauten Signal geprüft**, Martins echte Mitschnitte stehen aus.
 - Export per Button `download` + Data-URL (SDK ab 7.0, in echter Konsole noch nicht geklickt). Klima-Codes haben keinen Export.
 
 ## Formular: Aufbau (0.7.0, SUITE.md 3a)

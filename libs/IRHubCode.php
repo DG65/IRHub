@@ -279,19 +279,8 @@ class IRHubCode
         if (count($pulse) < 16) {
             return null;
         }
-        $sortiert = $pulse;
-        sort($sortiert);
-        $grenze = max(2000, 4 * $sortiert[intdiv(count($sortiert), 2)]);
-        $rahmen = [[]];
-        foreach ($pulse as $p) {
-            if ($p > $grenze) {
-                $rahmen[] = [];
-            } else {
-                $rahmen[count($rahmen) - 1][] = $p;
-            }
-        }
         $gelesen = [];
-        foreach ($rahmen as $r) {
+        foreach (self::rahmenTeilen($pulse) as $r) {
             $e = self::rahmenBits($r);
             if ($e !== null) {
                 $gelesen[] = $e;
@@ -316,6 +305,27 @@ class IRHubCode
         return ['bits' => $bits, 'basis' => $basis[intdiv(count($basis), 2)]];
     }
 
+    /** Pulsfolge an den langen Pausen in ihre Wiederholungen (Rahmen) teilen. */
+    private static function rahmenTeilen(array $pulse): array
+    {
+        $sortiert = $pulse;
+        sort($sortiert);
+        $grenze = max(2000, 4 * $sortiert[intdiv(count($sortiert), 2)]);
+        $rahmen = [[]];
+        foreach ($pulse as $p) {
+            if ($p > $grenze) {
+                $rahmen[] = [];
+            } else {
+                $rahmen[count($rahmen) - 1][] = $p;
+            }
+        }
+        return $rahmen;
+    }
+
+    /**
+     * Rahmen in Bits lesen: je Bit ein kurzer und ein langer Puls. Manche Sender stellen einen einzelnen
+     * Startpuls voran, dann liegen die Paare um einen Puls versetzt. Es gilt der Versatz mit weniger Fehlern.
+     */
     private static function rahmenBits(array $r): ?array
     {
         if (count($r) < 16) {
@@ -327,10 +337,22 @@ class IRHubCode
             return null; // nur eine Pulslänge: Vorspann, keine Daten
         }
         $schwelle = ($min + $max) / 2;
+        $ohne = self::paareLesen($r, 0, $schwelle);
+        $mit = self::paareLesen($r, 1, $schwelle);
+        ['bits' => $bits, 'falsch' => $falsch, 'kurze' => $kurze] = $mit['falsch'] < $ohne['falsch'] ? $mit : $ohne;
+        if (strlen($bits) < 12 || $falsch > 0.1 * (strlen($bits) + $falsch)) {
+            return null;
+        }
+        sort($kurze);
+        return ['bits' => $bits, 'basis' => $kurze[intdiv(count($kurze), 2)]];
+    }
+
+    private static function paareLesen(array $r, int $versatz, float $schwelle): array
+    {
         $bits = '';
         $falsch = 0;
         $kurze = [];
-        for ($i = 0; $i + 1 < count($r); $i += 2) {
+        for ($i = $versatz; $i + 1 < count($r); $i += 2) {
             $a = $r[$i] > $schwelle;
             $b = $r[$i + 1] > $schwelle;
             if ($a === $b) {
@@ -340,11 +362,7 @@ class IRHubCode
             $bits .= $a ? '1' : '0';
             $kurze[] = $a ? $r[$i + 1] : $r[$i];
         }
-        if (strlen($bits) < 12 || $falsch > 0.1 * (strlen($bits) + $falsch)) {
-            return null;
-        }
-        sort($kurze);
-        return ['bits' => $bits, 'basis' => $kurze[intdiv(count($kurze), 2)]];
+        return ['bits' => $bits, 'falsch' => $falsch, 'kurze' => $kurze];
     }
 
     /**
@@ -352,17 +370,27 @@ class IRHubCode
      * unterscheiden sich:
      *   24 Bit (EV1527, PT2262):   Bit 0–15 Adresse, Rest Taste
      *   60–70 Bit (KeeLoq-Bauart): Bit 0–31 Wechselcode, Bit 32–59 Seriennummer, ab 60 Taste
-     *   sonst:                     vorderes Zwei-Drittel Adresse (Annäherung)
+     *   sonst:                     zwei Drittel Adresse (Annäherung), vorn oder hinten ($hinten)
      * Rückgabe: ['adresse' => Bits, 'taste' => Hex, 'wechselcode' => bool].
      */
-    public static function funkSender(string $bits): array
+    public static function funkSender(string $bits, bool $hinten = false): array
     {
         $n = strlen($bits);
+        if ($hinten && !self::adresseFest($n)) {
+            $rest = $n - intdiv(2 * $n, 3);
+            return ['adresse' => substr($bits, $rest), 'taste' => self::bitsHex(substr($bits, 0, $rest)), 'wechselcode' => false];
+        }
         if ($n >= 60 && $n <= 70) {
             return ['adresse' => substr($bits, 32, 28), 'taste' => self::bitsHex((string)substr($bits, 60)), 'wechselcode' => true];
         }
         $vorn = $n === 24 ? 16 : intdiv(2 * $n, 3);
         return ['adresse' => substr($bits, 0, $vorn), 'taste' => self::bitsHex((string)substr($bits, $vorn)), 'wechselcode' => false];
+    }
+
+    /** Bauarten, deren Adresslage bekannt ist (24 Bit und KeeLoq-Länge); sonst zeigt sie erst die zweite Taste. */
+    public static function adresseFest(int $laenge): bool
+    {
+        return $laenge === 24 || ($laenge >= 60 && $laenge <= 70);
     }
 
     private static function bitsHex(string $bits): string
@@ -410,21 +438,45 @@ class IRHubCode
         if ($ba !== null && $bb !== null) {
             return $ba['bits'] === $bb['bits'];
         }
-        $pa = self::paketZuPulse($a);
-        $pb = self::paketZuPulse($b);
-        $n = min(48, count($pa), count($pb));
-        if ($n < 8) {
-            return false;
-        }
-        $gut = 0;
-        for ($i = 0; $i < $n; $i++) {
-            $x = max(1, $pa[$i]);
-            $y = max(1, $pb[$i]);
-            if (max($x, $y) / min($x, $y) <= 1.6) {
-                $gut++;
+        // Nicht als Bits lesbar: ein ganzer Rahmen muss Puls für Puls übereinstimmen. Ein Bit Unterschied sind
+        // je nach Kodierung nur ein oder zwei Pulse, ein prozentualer Vergleich hielte solche Tasten für gleich.
+        $ra = self::datenRahmen(self::paketZuPulse($a));
+        $rb = self::datenRahmen(self::paketZuPulse($b));
+        $einzeln = count($ra) === 1 || count($rb) === 1;
+        foreach ($ra as $x) {
+            foreach ($rb as $y) {
+                if ((count($x) === count($y) || $einzeln) && self::pulseGleich($x, $y)) {
+                    return true;
+                }
             }
         }
-        return $gut >= 0.9 * $n;
+        return false;
+    }
+
+    /** Die vollständigen Rahmen eines Signals (höchstens 6), ohne Vorspann und abgeschnittene Reste. */
+    private static function datenRahmen(array $pulse): array
+    {
+        if (count($pulse) < 8) {
+            return [];
+        }
+        $rahmen = self::rahmenTeilen($pulse);
+        $lang = max(array_map('count', $rahmen));
+        return array_slice(array_values(array_filter($rahmen, static function ($r) use ($lang) {
+            return count($r) >= 8 && count($r) >= 0.8 * $lang;
+        })), 0, 6);
+    }
+
+    private static function pulseGleich(array $a, array $b): bool
+    {
+        $n = min(count($a), count($b));
+        for ($i = 0; $i < $n; $i++) {
+            $x = max(1, $a[$i]);
+            $y = max(1, $b[$i]);
+            if (max($x, $y) / min($x, $y) > 1.6) {
+                return false;
+            }
+        }
+        return $n >= 8;
     }
 
     /** Pulsfolge zum Anzeigen: die ersten Werte in µs, z. B. „350 1050 350 1050 …". */

@@ -777,8 +777,7 @@ $prot = json_decode($B->ReadAttributeStringOeffentlich('Protokoll'), true);
 pruef('Signal protokolliert (Code, Zeit, 433,92 MHz)', count($prot) === 1 && IRHubCode::ausBase64($prot[0]['code']) === $klingel && abs($prot[0]['mhz'] - 433.92) < 0.001 && $prot[0]['zeit'] > 0);
 pruef('Variable „Letztes Funksignal" mit Datum', preg_match('/^\d\d\.\d\d\.\d{4} \d\d:\d\d:\d\d · unbekannt · Funk 433 MHz/u', (string)$B->vars['Funksignal']['value']) === 1, (string)$B->vars['Funksignal']['value']);
 pruef('Protokoll-Liste im offenen Formular aufgefrischt', strpos($GLOBALS['FORM'][$bl]['ProtokollListe']['values'] ?? '', '335 1035 1035 335') !== false);
-$B->MitschnittSchritt();
-pruef('Nach dem Signal sofort neu scharf', end($sim->befehle) === 0x1B);
+pruef('Nach dem Signal noch im selben Schritt neu scharf', array_slice($sim->befehle, -2) === [0x04, 0x1B] && $B->attrs['MitschnittScharf'] > 0);
 $sim->wartendCode = $klingelZitter;
 $sim->wartendNach = 1;
 $B->MitschnittSchritt();
@@ -883,6 +882,66 @@ unset($e);
 $B->WriteAttributeStringOeffentlich('Protokoll', json_encode($alt));
 konsole($B->GetConfigurationForm());
 pruef('Alt-Einträge beim Öffnen zugeordnet', json_decode($B->ReadAttributeStringOeffentlich('Protokoll'), true)[count($alt) - 1]['sender'] === 1);
+// Live-Fund Forum 22.12.2026 (Martin, Deckenventilator am RM4 Pro): 65 Pulse je Wiederholung = Startpuls + 8 Befehlsbits +
+// 24 feste Bits. Die Paare liegen um einen Puls versetzt → „nicht lesbar", und der grobe Vergleich hielt Tasten für gleich.
+// Nachgebaut, keine echte Aufnahme.
+$mitStart = static function (int $befehl, int $t = 350): string {
+    $r = [$t];
+    foreach (str_split(str_pad(decbin($befehl), 8, '0', STR_PAD_LEFT) . '101100111000110100101101') as $b) {
+        array_push($r, ...($b === '1' ? [2 * $t, $t] : [$t, 2 * $t]));
+    }
+    $r[] = 30 * $t;
+    return IRHubCode::pulseZuPaket(array_merge($r, $r, $r, $r), IRHubCode::TYP_RF433);
+};
+pruef('Startpuls: 65 Pulse, 32 Bit gelesen', (IRHubCode::funkBits($mitStart(5))['bits'] ?? '') === '00000101101100111000110100101101');
+$verwechselt = 0;
+for ($i = 0; $i < 16; $i++) {
+    for ($k = $i + 1; $k < 16; $k++) {
+        $verwechselt += IRHubCode::aehnlich($mitStart($i), $mitStart($k)) ? 1 : 0;
+    }
+}
+pruef('Startpuls: keine zwei der 16 Tasten gelten als gleich', $verwechselt === 0, (string)$verwechselt);
+pruef('Startpuls: dieselbe Taste mit Zeitschwankung bleibt gleich', IRHubCode::aehnlich($mitStart(5), $mitStart(5, 380)));
+$stand = [$B->ReadAttributeStringOeffentlich('Protokoll'), $B->ReadAttributeStringOeffentlich('FunkSender')];
+$B->WriteAttributeStringOeffentlich('Protokoll', '[]');
+$B->WriteAttributeStringOeffentlich('FunkSender', '[]');
+foreach ([1, 2, 4, 2] as $taste) {
+    $empfang($mitStart($taste));
+}
+$prot = json_decode($B->ReadAttributeStringOeffentlich('Protokoll'), true);
+pruef('Startpuls: vier schnelle Tastendrücke = vier Einträge', count($prot) === 4 && array_sum(array_column($prot, 'wdh')) === 4);
+pruef('Adresse hinten: ein Sender, drei Tasten', array_unique(array_column($prot, 'sender')) === [1] && count(array_unique(array_column($prot, 'taste'))) === 3 && $prot[0]['taste'] === $prot[2]['taste'],
+    json_encode(array_map(static function ($e) { return [$e['sender'], $e['taste']]; }, $prot)));
+pruef('Adresse hinten: Taste des ersten Eintrags neu bestimmt', $prot[3]['taste'] === IRHubCode::funkSender(IRHubCode::funkBits($mitStart(1))['bits'], true)['taste']);
+// Adresse vorn bei gleicher Länge: weiterhin richtig, eigener Sender
+$empfang($funk('11110000110011001010101000000001'));
+$empfang($funk('11110000110011001010101000000010'));
+$prot = json_decode($B->ReadAttributeStringOeffentlich('Protokoll'), true);
+pruef('Adresse vorn (32 Bit): anderer Sender, zwei Tasten', $prot[0]['sender'] === 2 && $prot[1]['sender'] === 2 && $prot[0]['taste'] !== $prot[1]['taste']);
+// Rohdaten-Variable: jeder Empfang, auch eine Wiederholung, unabhängig von Gruppierung und Erkennung
+$empfang($mitStart(7));
+$roh1 = json_decode((string)$B->vars['FunkRoh']['value'], true);
+usleep(2000);
+$empfang($mitStart(7, 370));
+$roh2 = json_decode((string)$B->vars['FunkRoh']['value'], true);
+$prot = json_decode($B->ReadAttributeStringOeffentlich('Protokoll'), true);
+pruef('Rohdaten: vollständiges Telegramm als JSON', IRHubCode::ausBase64($roh1['code']) === $mitStart(7) && count($roh1['pulse_us']) === 4 * 66 && strlen($roh1['bits']) === 32 && $roh1['mhz'] === 433.92);
+pruef('Rohdaten: Wiederholung liefert die neuen Daten, Protokoll zählt nur', $prot[0]['wdh'] === 2 && IRHubCode::ausBase64($roh2['code']) === $mitStart(7, 370) && $roh2['zeit'] > $roh1['zeit']);
+[$pAlt, $sAlt] = $stand;
+$B->WriteAttributeStringOeffentlich('Protokoll', $pAlt);
+$B->WriteAttributeStringOeffentlich('FunkSender', $sAlt);
+// Pausenkodierung (Puls fest, Pause kurz/lang): nicht in Bits lesbar, ein Bit Unterschied ist ein einziger Puls
+$pausen = static function (string $bits, int $t = 400): string {
+    $r = [];
+    foreach (str_split($bits) as $b) {
+        array_push($r, $t, $b === '1' ? 3 * $t : $t);
+    }
+    array_push($r, $t, 25 * $t);
+    return IRHubCode::pulseZuPaket(array_merge($r, $r, $r), IRHubCode::TYP_RF433);
+};
+$pw = '1011001110001101001011010011';
+pruef('Pausenkodierung: ein Bit am Ende anders = andere Taste', IRHubCode::funkBits($pausen($pw . '01')) === null && !IRHubCode::aehnlich($pausen($pw . '01'), $pausen($pw . '00')));
+pruef('Pausenkodierung: gleiche Taste mit Zeitschwankung bleibt gleich', IRHubCode::aehnlich($pausen($pw . '01'), $pausen($pw . '01', 430)));
 // Export Mitschnitt
 $url = $B->MitschnittExport('csv');
 pruef('CSV: Data-URL', strpos($url, 'data:text/csv;charset=utf-8;base64,') === 0);
